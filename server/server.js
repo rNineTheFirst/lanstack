@@ -20,6 +20,9 @@ const HOST_NAME = (process.env.LANSTACK_NAME || os.hostname() || 'LanStack host'
 const MAX_MESSAGE = 64 * 1024; // bytes, after reassembling fragments
 const PING_EVERY = 15000; // ms
 const MAX_PLAYERS_PER_ROOM = 16;
+const MIN_WIDTH = 4;
+const MAX_WIDTH = 16;
+const BOARD_ROWS = 22; // rows players share: the visible 20 plus the 2 above
 const MAX_ROOMS = 64;
 const MAX_CLIENTS = 200;
 const MESSAGES_PER_SECOND = 120;
@@ -259,7 +262,7 @@ function log(...args) {
 }
 
 function defaultSettings() {
-  return { maxPlayers: 8, gravity: 'normal', speedUp: true, attackScale: 1 };
+  return { maxPlayers: 8, gravity: 'normal', speedUp: true, attackScale: 1, width: 10 };
 }
 
 function cleanSettings(input, current) {
@@ -272,6 +275,10 @@ function cleanSettings(input, current) {
   if (GRAVITY.indexOf(input.gravity) >= 0) s.gravity = input.gravity;
   if (input.speedUp !== undefined) s.speedUp = !!input.speedUp;
   if ([0.5, 1, 1.5, 2].indexOf(Number(input.attackScale)) >= 0) s.attackScale = Number(input.attackScale);
+  if (input.width !== undefined) {
+    const w = Math.round(Number(input.width));
+    if (w >= MIN_WIDTH && w <= MAX_WIDTH) s.width = w;
+  }
   return s;
 }
 
@@ -491,7 +498,7 @@ function routeAttack(player, msg) {
 function relayBoard(player, msg) {
   const room = rooms.get(player.roomId);
   if (!room || !room.game || room.state === 'waiting') return;
-  const cells = typeof msg.cells === 'string' ? msg.cells.slice(0, 220) : '';
+  const cells = typeof msg.cells === 'string' ? msg.cells.slice(0, BOARD_ROWS * room.settings.width) : '';
   if (!/^[0-8]*$/.test(cells)) return;
   const s = msg.stats && typeof msg.stats === 'object' ? msg.stats : {};
   const stats = {

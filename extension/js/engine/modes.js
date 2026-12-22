@@ -1,6 +1,6 @@
 // Game modes: each turns a mode id + options into an engine config.
 
-import { MODERN_RULES, CLASSIC_RULES, FPS } from './game.js';
+import { MODERN_RULES, CLASSIC_RULES, FPS, MIN_WIDTH, MAX_WIDTH, W } from './game.js';
 
 /** Speed curve for the modern modes: seconds per row shrink each level. */
 export function levelGravity(level) {
@@ -45,15 +45,21 @@ export const MODES = {
     result: 'lines',
     options: {},
   },
+  finesse: {
+    name: 'Finesse',
+    blurb: 'Training: place every piece with the fewest key presses. Faults show you the shortest way.',
+    result: 'percent',
+    options: { drill: 'targets', pieces: 50, strict: false, use180: true },
+  },
   custom: {
     name: 'Custom',
-    blurb: 'Your own gravity, goal, previews and starting garbage.',
+    blurb: 'Your own board width, gravity, goal, previews and starting garbage.',
     result: 'lines',
-    options: { gravity: 0.02, goalLines: 0, hold: true, previews: 5, startGarbage: 0, levelUp: false },
+    options: { width: 10, gravity: 0.02, goalLines: 0, hold: true, previews: 5, startGarbage: 0, levelUp: false },
   },
 };
 
-export const MODE_ORDER = ['classic', 'sprint', 'blitz', 'marathon', 'zen', 'custom'];
+export const MODE_ORDER = ['classic', 'sprint', 'blitz', 'marathon', 'zen', 'finesse', 'custom'];
 
 /**
  * @param {string} mode
@@ -89,8 +95,19 @@ export function modeConfig(mode, options, handling, seed) {
       const goalLines = clampInt(opts.goalLines, 0, 999);
       return {
         seed, rules, handling, level, gravity,
+        width: clampInt(opts.width, MIN_WIDTH, MAX_WIDTH),
         goal: goalLines ? { lines: goalLines } : {},
         startGarbage: clampInt(opts.startGarbage, 0, 18),
+      };
+    }
+    case 'finesse': {
+      const drill = opts.drill !== 'free';
+      const rules = { ...MODERN_RULES, finesse: true, finesse180: opts.use180 !== false, drill, hold: !drill };
+      const pieces = clampInt(opts.pieces, 0, 1000);
+      return {
+        seed, rules, handling,
+        gravity: () => (drill ? 0 : 0.02),
+        goal: drill ? (pieces ? { pieces } : {}) : { lines: 40 },
       };
     }
     case 'versus':
@@ -107,7 +124,7 @@ export function versusConfig(settings, handling, seed) {
   const base = GRAVITY_PRESETS[settings.gravity] ?? GRAVITY_PRESETS.normal;
   const rise = settings.speedUp !== false;
   const gravity = (g) => Math.min(20, rise ? base * Math.pow(1.25, Math.floor(g.frame / (30 * FPS))) : base);
-  return { seed, rules: MODERN_RULES, handling, gravity };
+  return { seed, rules: MODERN_RULES, handling, gravity, width: clampInt(settings.width ?? W, MIN_WIDTH, MAX_WIDTH) };
 }
 
 function clampInt(v, min, max) {

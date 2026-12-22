@@ -123,4 +123,8 @@ export const sfx = {
   win() { [0, 4, 7, 12, 16].forEach((s, i) => tone({ freq: 523 * Math.pow(2, s / 12), type: 'triangle', dur: 0.3, vol: 0.1, delay: i * 0.09 })); },
   finish() { [0, 5, 9, 12].forEach((s, i) => tone({ freq: 587 * Math.pow(2, s / 12), type: 'triangle', dur: 0.25, vol: 0.1, delay: i * 0.08 })); },
   click() { tone({ freq: 1000, type: 'triangle', dur: 0.03, vol: 0.05 }); },
+  fault() {
+    tone({ freq: 330, to: 220, type: 'square', dur: 0.12, vol: 0.06 });
+    tone({ freq: 247, to: 165, type: 'square', dur: 0.14, vol: 0.05, delay: 0.09 });
+  },
 };

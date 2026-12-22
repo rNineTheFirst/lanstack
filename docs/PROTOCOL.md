@@ -29,7 +29,7 @@ The extension asks likely addresses for this until one answers with `"app": "lan
 | `start` | | Owner only: 2+ players, all others ready |
 | `chat` | `text` | Up to 200 characters |
 | `targeting` | `mode` | `random`, `even`, `attackers` or `finisher` |
-| `board` | `cells`, `stats` | During a game: 220 digits (22 rows × 10, `0` empty, `1-7` pieces, `8` garbage) and `{ pps, apm, lines, attack, height, pending }` |
+| `board` | `cells`, `stats` | During a game: 22 rows × the room's width in digits (`0` empty, `1-7` pieces, `8` garbage) and `{ pps, apm, lines, attack, height, pending }` |
 | `attack` | `lines` | Garbage left after cancelling your own incoming |
 | `topout` | | You're out |
 
@@ -52,4 +52,4 @@ The extension asks likely addresses for this until one answers with `"app": "lan
 
 ### Room settings
 
-`maxPlayers` 2–16, `gravity` `low` / `normal` / `high`, `speedUp` (gravity ×1.25 every 30 s), `attackScale` 0.5 / 1 / 1.5 / 2 (applied by the host).
+`maxPlayers` 2–16, `width` 4–16 columns (default 10), `gravity` `low` / `normal` / `high`, `speedUp` (gravity ×1.25 every 30 s), `attackScale` 0.5 / 1 / 1.5 / 2 (applied by the host).

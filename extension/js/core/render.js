@@ -63,17 +63,12 @@ function tile(color, size, alpha = 1) {
   return c;
 }
 
-/** Layout in cell units. */
-const L = {
-  holdX: 0,
-  meterX: 5.0,
-  boardX: 5.7,
-  queueX: 16.5,
-  width: 21.1,
-  top: 2.6,
-  height: 2.6 + VISIBLE_ROWS() + 0.6,
-};
-function VISIBLE_ROWS() { return 20; }
+/** Layout in cell units, for a board `cols` wide. */
+function layoutFor(cols) {
+  const boardX = 5.7;
+  const queueX = boardX + cols + 0.8;
+  return { holdX: 0, meterX: 5.0, boardX, queueX, width: queueX + 4.6, top: 2.6, height: 2.6 + 20 + 0.6 };
+}
 
 export class FieldRenderer {
   constructor(canvas) {
@@ -85,10 +80,12 @@ export class FieldRenderer {
     this.texts = [];
     this.shake = { x: 0, y: 0, power: 0 };
     this.time = 0;
+    this.L = layoutFor(W);
   }
 
-  /** Fit into a box of w x h CSS pixels. */
-  fit(w, h) {
+  /** Fit into a box of w x h CSS pixels, for a board `cols` wide. */
+  fit(w, h, cols = W) {
+    const L = (this.L = layoutFor(cols));
     const cell = Math.max(10, Math.floor(Math.min(w / L.width, h / L.height)));
     this.cell = cell;
     const dpr = window.devicePixelRatio || 1;
@@ -104,6 +101,7 @@ export class FieldRenderer {
 
   effects(events, game, visual) {
     const c = this.cell;
+    const L = this.L;
     for (const e of events) {
       if (e.type === 'clear') {
         for (const row of e.rows) this.flashes.push({ row, life: 14 });
@@ -111,7 +109,7 @@ export class FieldRenderer {
           for (const row of e.rows) {
             for (let i = 0; i < 14; i++) {
               this.particles.push({
-                x: (L.boardX + Math.random() * W) * c,
+                x: (L.boardX + Math.random() * game.w) * c,
                 y: (L.top + row - TOP + 0.5) * c,
                 vx: (Math.random() - 0.5) * c * 0.5,
                 vy: (Math.random() - 0.9) * c * 0.35,
@@ -195,6 +193,8 @@ export class FieldRenderer {
   draw(game, opts) {
     const { ctx } = this;
     const c = this.cell;
+    const L = this.L;
+    const W = game.w;
     const visual = opts.visual;
     ctx.clearRect(0, 0, L.width * c, L.height * c);
     ctx.save();
@@ -242,6 +242,26 @@ export class FieldRenderer {
     for (const row of game.clearingRows || []) {
       ctx.fillStyle = `rgba(255,255,255,${0.35 + 0.35 * Math.sin(this.time * 0.6)})`;
       ctx.fillRect(bx, by + (row - TOP) * c, bw, c);
+    }
+
+    // finesse drill target
+    if (game.target && game.piece) {
+      const color = COLORS[game.piece.type];
+      const blink = 0.55 + 0.25 * Math.sin(this.time * 0.12);
+      for (const [x, y] of game.target.cells) {
+        const px = bx + x * c;
+        const py = by + (y - TOP) * c;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.16;
+        ctx.fillRect(px + 2, py + 2, c - 4, c - 4);
+        ctx.globalAlpha = blink;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([c * 0.2, c * 0.12]);
+        ctx.strokeRect(px + 2, py + 2, c - 4, c - 4);
+        ctx.setLineDash([]);
+      }
+      ctx.globalAlpha = 1;
     }
 
     // ghost + active piece
@@ -404,9 +424,10 @@ function clearLabel(e) {
 
 // ---------- opponents ----------
 
-/** Encode the visible board (plus the two rows above) for the network: 220 digits. */
+/** Encode the visible board (plus the two rows above) for the network: 22 rows of width digits. */
 export function encodeBoard(game) {
   const rows = [];
+  const W = game.w;
   const temp = game.board.slice((TOP - 2) * W);
   if (game.piece) {
     const id = { I: 1, O: 2, T: 3, S: 4, Z: 5, J: 6, L: 7 }[game.piece.type];
@@ -439,32 +460,37 @@ export class OpponentsRenderer {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  /** @param {Array<{id, name, cells, stats, ko, place, hit}>} list */
-  draw(list, targetIds = new Set()) {
+  /**
+   * @param {Array<{id, name, cells, stats, ko, place, hit}>} list
+   * @param {Set<string>} targetIds
+   * @param {number} cols   board width in the room
+   * @param {number} maxCell  biggest cell size to use (your own board's)
+   */
+  draw(list, targetIds = new Set(), cols = W, maxCell = 26) {
     const { ctx, w, h } = this;
     this.time++;
     ctx.clearRect(0, 0, w, h);
     const n = list.length;
     if (!n) return;
-    // Find the grid that makes boards biggest.
-    let best = { cols: 1, cell: 0 };
-    for (let cols = 1; cols <= n; cols++) {
-      const rows = Math.ceil(n / cols);
-      const cell = Math.min((w / cols - 16) / 10.8, (h / rows - 46) / 22);
-      if (cell > best.cell) best = { cols, cell };
+    // Find the grid (columns of boards) that makes boards biggest while every one fits.
+    let best = { gridCols: 1, cell: 0 };
+    for (let gc = 1; gc <= n; gc++) {
+      const rows = Math.ceil(n / gc);
+      const cell = Math.min((w / gc - 24) / (cols + 0.8), (h / rows - 48) / 22);
+      if (cell > best.cell) best = { gridCols: gc, cell };
     }
-    const cell = Math.max(3, Math.min(best.cell, 26));
-    const cols = best.cols;
-    const bw = cell * 10;
+    const cell = Math.max(2, Math.min(best.cell, maxCell));
+    const gridCols = best.gridCols;
+    const bw = cell * cols;
     const bh = cell * 22;
-    const slotW = w / cols;
+    const slotW = w / gridCols;
     const slotH = bh + 46;
-    const rows = Math.ceil(n / cols);
+    const rows = Math.ceil(n / gridCols);
     const top = Math.max(0, (h - rows * slotH) / 2);
 
     list.forEach((o, i) => {
-      const col = i % cols;
-      const row = Math.floor(i / cols);
+      const col = i % gridCols;
+      const row = Math.floor(i / gridCols);
       const x = col * slotW + (slotW - bw) / 2;
       const y = top + row * slotH + 18;
 
@@ -482,11 +508,11 @@ export class OpponentsRenderer {
       ctx.strokeRect(x - 0.5, y + cell * 2 - 0.5, bw + 1, cell * 20 + 1);
       if (o.hit > 0) o.hit--;
       const cells = o.cells || '';
-      for (let k = 0; k < cells.length && k < 220; k++) {
+      for (let k = 0; k < cells.length && k < 22 * cols; k++) {
         const v = cells.charCodeAt(k) - 48;
         if (v <= 0) continue;
-        const cx = k % 10;
-        const cy = Math.floor(k / 10);
+        const cx = k % cols;
+        const cy = Math.floor(k / cols);
         if (cell >= 8) ctx.drawImage(tile(colorFor(v), Math.floor(cell)), x + cx * cell, y + cy * cell);
         else {
           ctx.fillStyle = colorFor(v);

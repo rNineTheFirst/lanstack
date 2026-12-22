@@ -16,11 +16,11 @@ export function recordsScreen(app, root) {
       h('h2', 'Personal bests'),
       h('table.data',
         h('thead', h('tr', h('th', 'Mode'), h('th', 'Best'), h('th', 'Date'), h('th', ''))),
-        h('tbody', MODE_ORDER.filter((m) => m !== 'custom').map((m) => {
-          const r = records[m];
+        h('tbody', MODE_ORDER.filter((m) => m !== 'custom').flatMap((m) => (m === 'finesse' ? [20, 50, 100].map((n) => [m, `finesse-${n}`, `Finesse (${n})`]) : [[m, m, MODES[m].name]])).map(([m, key, label]) => {
+          const r = records[key];
           const replay = r && list.find((x) => x.id === r.replayId);
           return h('tr',
-            h('td', MODES[m].name),
+            h('td', label),
             h('td.num', bestText(m, r)),
             h('td', r ? new Date(r.date).toLocaleDateString() : ''),
             h('td', replay ? h('button.btn', { onclick: () => app.go('play', { replay }) }, 'Watch') : ''));
@@ -55,5 +55,6 @@ function summary(r) {
   if (!def) return '';
   if (def.result === 'time') return s.reason === 'goal' ? formatTime(s.frames) : `${s.lines}/40 lines`;
   if (def.result === 'lines') return `${s.lines} lines`;
+  if (def.result === 'percent') return r.summary.accuracy !== undefined ? `${r.summary.accuracy.toFixed(1)}%` : '';
   return formatNumber(s.score);
 }

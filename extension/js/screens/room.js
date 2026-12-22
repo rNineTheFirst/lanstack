@@ -40,6 +40,7 @@ export function roomScreen(app, root) {
     const select = (value, opts, onchange) => h('select.text', { disabled: !owner, onchange }, opts.map(([v, label]) => h('option', { value: v, selected: String(v) === String(value) }, label)));
     clear(settingsBox).append(
       h('label.field', 'Max players', select(s.maxPlayers, Array.from({ length: 15 }, (_, i) => [i + 2, `${i + 2}`]), (e) => send({ maxPlayers: Number(e.target.value) }))),
+      h('label.field', 'Board width', select(s.width || 10, Array.from({ length: 13 }, (_, i) => [i + 4, `${i + 4} columns${i + 4 === 10 ? ' (standard)' : ''}`]), (e) => send({ width: Number(e.target.value) }))),
       h('label.field', 'Gravity', select(s.gravity, Object.entries(GRAVITY_LABELS), (e) => send({ gravity: e.target.value }))),
       h('label.field', 'Attack strength', select(s.attackScale, [[0.5, '0.5×'], [1, '1×'], [1.5, '1.5×'], [2, '2×']], (e) => send({ attackScale: Number(e.target.value) }))),
       h('label.check', h('input', { type: 'checkbox', checked: s.speedUp, disabled: !owner, onchange: (e) => send({ speedUp: e.target.checked }) }), 'Speed up every 30 seconds'),
