@@ -1,0 +1,6 @@
+{
+  "name": "lanstack-host",
+  "private": true,
+  "type": "commonjs",
+  "description": "Keeps server.js a plain CommonJS script inside the repo. Not needed when you copy server.js and start-server.bat on their own."
+}

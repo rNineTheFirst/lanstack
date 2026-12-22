@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check
+        run: for f in extension/js/*.js extension/js/*/*.js extension/background.js server/server.js tools/*.mjs; do node --check "$f"; done
+      - name: Manifest is valid JSON
+        run: node -e "JSON.parse(require('fs').readFileSync('extension/manifest.json','utf8'))"
+      - name: Tests
+        run: node --test test/*.test.js
+  host-on-old-node:
+    # The host must run on whatever Node the lab PCs have.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 16
+      - name: Host starts on Node 16
+        run: |
+          LANSTACK_QUIET=1 node server/server.js 0 > out.txt &
+          sleep 2
+          grep -q LANSTACK_READY out.txt
