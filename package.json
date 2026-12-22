@@ -1,0 +1,14 @@
+{
+  "name": "lanstack",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An offline, LAN-only block-stacking versus game for Chrome. No dependencies.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "server": "node server/server.js",
+    "dev": "node tools/dev-server.mjs",
+    "icons": "node tools/make-icons.mjs"
+  }
+}
