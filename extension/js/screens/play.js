@@ -8,6 +8,7 @@ import { submitRecord, saveReplay } from '../core/storage.js';
 import { Game, ACTIONS, FPS } from '../engine/game.js';
 import { MODES, modeConfig, versusConfig } from '../engine/modes.js';
 import { randomSeed } from '../engine/rng.js';
+import { describe } from '../engine/finesse.js';
 
 const FRAME_MS = 1000 / FPS;
 const TARGETING = [
@@ -29,7 +30,7 @@ export function playScreen(app, root, params) {
 
   const fieldCanvas = h('canvas', { 'aria-label': 'Your board' });
   const fieldWrap = h('div.field-wrap', fieldCanvas);
-  const view = h('div.play');
+  const view = h(`div.play${params.versus ? '.versus' : ''}`);
   const hud = h('div.hud-top');
   view.append(hud, fieldWrap);
   root.append(view);
@@ -37,9 +38,10 @@ export function playScreen(app, root, params) {
 
   let oppCanvas = null;
   let opps = null;
+  let oppWrap = null;
   if (kind === 'versus') {
     oppCanvas = h('canvas', { 'aria-label': 'Opponents' });
-    const oppWrap = h('div.opponents', oppCanvas);
+    oppWrap = h('div.opponents', oppCanvas);
     view.append(oppWrap);
     opps = new OpponentsRenderer(oppCanvas);
   }
@@ -77,19 +79,32 @@ export function playScreen(app, root, params) {
 
   // ---------- layout ----------
   function layout() {
-    const w = view.clientWidth - 32;
-    const hgt = view.clientHeight - 60;
+    const cs = getComputedStyle(view);
+    const w = view.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const hgt = view.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const cols = game ? game.w : 10;
     if (kind === 'versus') {
       const n = Math.max(1, vs.players.size - 1);
-      const fieldShare = n === 1 ? 0.5 : n <= 3 ? 0.52 : 0.45;
-      field.fit(w * fieldShare, hgt);
-      opps.fit(Math.max(200, w - fieldCanvas.clientWidth - 24), hgt);
+      const fieldShare = n === 1 ? 0.5 : n <= 3 ? 0.46 : 0.4;
+      field.fit(w * fieldShare, hgt, cols);
+      // Size the opponents from the space the page really gives them, so none spill off screen.
+      opps.fit(0, 0);
+      opps.fit(Math.max(120, oppWrap.clientWidth), Math.max(120, oppWrap.clientHeight));
     } else {
-      field.fit(w, hgt);
+      field.fit(w, hgt, cols);
     }
   }
-  const onResize = () => { layout(); render(); };
-  window.addEventListener('resize', onResize);
+  let resizeQueued = false;
+  const onResize = () => {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(() => {
+      resizeQueued = false;
+      if (!destroyed) { layout(); render(); }
+    });
+  };
+  const resizeObserver = new ResizeObserver(onResize);
+  resizeObserver.observe(view);
 
   // ---------- start ----------
   function newGame() {
@@ -191,6 +206,25 @@ export function playScreen(app, root, params) {
     field.effects(out, game, visual);
     for (const e of out) {
       switch (e.type) {
+        case 'finesse':
+          if (e.skipped) break;
+          if (e.ok) {
+            if (visual.actionText && game.stats.streak > 0 && game.stats.streak % 10 === 0) {
+              field.pushTexts([{ text: `${game.stats.streak} CLEAN`, color: '#5cf2c0', size: 0.8 }]);
+            }
+          } else {
+            sfx.fault();
+            field.pushTexts([
+              { text: e.onTarget ? 'FINESSE FAULT' : 'MISSED TARGET', color: '#ff4f6d', size: 0.8 },
+              { text: `${e.inputs} → ${e.best}`, color: '#e9eef7', size: 0.7 },
+              { text: describe(e.path) || 'no input', color: '#ffb648', size: 0.66 },
+            ]);
+            if (kind === 'solo' && options.strict) {
+              running = false;
+              setTimeout(() => { if (!destroyed) begin(); }, 700);
+            }
+          }
+          break;
         case 'move': sfx.move(); break;
         case 'rotate': if (e.spin) sfx.spinRotate(); else sfx.rotate(); break;
         case 'hold': sfx.hold(); break;
@@ -254,6 +288,18 @@ export function playScreen(app, root, params) {
           { label: 'PPS', value: pps },
           { label: 'TIME', value: time },
         ];
+      case 'finesse': {
+        const last = game.lastFinesse;
+        const lastText = !last ? '—' : last.skipped ? 'not judged' : last.ok ? `${last.inputs}/${last.best} ✓` : `${last.inputs}/${last.best} ✗`;
+        const goal = game.goal.pieces;
+        return [
+          { label: 'ACCURACY', value: `${game.accuracy().toFixed(1)}%`, big: true, color: '#5cf2c0' },
+          { label: 'LAST PIECE', value: lastText, color: last && !last.skipped && !last.ok ? '#ff4f6d' : '#e9eef7' },
+          { label: 'STREAK', value: String(s.streak) },
+          { label: 'FAULTS', value: String(s.faults) },
+          { label: goal ? 'PIECES' : 'LINES', value: goal ? `${s.pieces}/${goal}` : game.goal.lines ? `${s.lines}/${game.goal.lines}` : String(s.pieces) },
+        ];
+      }
       case 'versus':
         return [
           { label: 'APM', value: apm, big: true, color: '#ffb648' },
@@ -278,7 +324,7 @@ export function playScreen(app, root, params) {
     field.draw(game, { visual, stats: stats(), title });
     if (opps) {
       const list = Array.from(vs.players.values()).filter((p) => p.id !== vs.me);
-      opps.draw(list, new Set());
+      opps.draw(list, new Set(), game.w, Math.max(6, Math.floor(field.cell * 0.9)));
     }
   }
 
@@ -292,9 +338,10 @@ export function playScreen(app, root, params) {
     const def = MODES[mode];
     const cleared = r.reason === 'goal' || r.reason === 'time' || def.result !== 'time';
     let record = null;
-    if (mode !== 'custom' && cleared) {
+    const rankable = mode !== 'custom' && !(mode === 'finesse' && (options.drill === 'free' || !options.pieces || r.reason !== 'goal'));
+    if (rankable && cleared) {
       const kindOf = def.result;
-      const value = kindOf === 'time' ? game.frame : kindOf === 'lines' ? s.lines : s.score;
+      const value = kindOf === 'time' ? game.frame : kindOf === 'lines' ? s.lines : kindOf === 'percent' ? Math.round(game.accuracy() * 10) / 10 : s.score;
       record = { kind: kindOf, value, date: Date.now(), pieces: s.pieces, lines: s.lines, frames: game.frame };
     }
     const replay = {
@@ -306,12 +353,12 @@ export function playScreen(app, root, params) {
       seed,
       events,
       date: Date.now(),
-      summary: { reason: r.reason, frames: game.frame, lines: s.lines, score: s.score, pieces: s.pieces },
+      summary: { reason: r.reason, frames: game.frame, lines: s.lines, score: s.score, pieces: s.pieces, accuracy: mode === 'finesse' ? game.accuracy() : undefined },
     };
     let isBest = false;
     if (record) {
       record.replayId = replay.id;
-      isBest = await submitRecord(mode, record);
+      isBest = await submitRecord(mode === 'finesse' ? `finesse-${options.pieces}` : mode, record);
     }
     await saveReplay(replay);
     if (destroyed) return;
@@ -320,6 +367,17 @@ export function playScreen(app, root, params) {
 
   function statGrid(extra = []) {
     const s = game.stats;
+    if (mode === 'finesse') {
+      const cells = [
+        ['Accuracy', `${game.accuracy().toFixed(1)}%`],
+        ['Clean pieces', s.finesseOk],
+        ['Faults', s.faults],
+        ['Best streak', s.maxStreak],
+        ['Time', formatTime(game.frame)],
+        ['Inputs/piece', s.pieces ? (s.inputs / s.pieces).toFixed(2) : '0'],
+      ];
+      return h('div.stats-grid', cells.map(([k, v]) => h('div', h('b', String(v)), h('span', k))));
+    }
     const secs = Math.max(game.seconds(), 0.001);
     const cells = [
       ['Time', formatTime(game.frame)],
@@ -344,6 +402,9 @@ export function playScreen(app, root, params) {
     if (def.result === 'time') {
       headline = r.reason === 'goal' ? 'Finished' : 'Topped out';
       big = r.reason === 'goal' ? formatTime(game.frame) : `${game.stats.lines}/40`;
+    } else if (def.result === 'percent') {
+      headline = r.reason === 'goal' ? 'Drill done' : r.reason === 'topout' ? 'Topped out' : 'Finished';
+      big = `${game.accuracy().toFixed(1)}%`;
     } else if (def.result === 'lines') {
       headline = r.reason === 'goal' ? 'Finished' : 'Game over';
       big = `${game.stats.lines} lines`;
@@ -578,7 +639,7 @@ export function playScreen(app, root, params) {
     destroyed = true;
     cancelAnimationFrame(raf);
     keyboard.detach();
-    window.removeEventListener('resize', onResize);
+    resizeObserver.disconnect();
     unsubs.forEach((u) => u());
     if (kind === 'versus' && !vs.ended && !vs.knockedOut && game && !game.over) {
       // Leaving mid-game counts as a top out.

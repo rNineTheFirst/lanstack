@@ -351,7 +351,8 @@ table.data td.num { font-family: var(--mono); }
 }
 .play canvas { display: block; }
 .play .field-wrap { position: relative; }
-.opponents { flex: 1; min-width: 0; height: 100%; max-width: 900px; }
+.play.versus { padding: 56px 16px 16px; gap: 20px; }
+.opponents { flex: 1 1 0; min-width: 0; height: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; }
 
 .hud-top {
   position: absolute;
@@ -407,6 +408,8 @@ table.data td.num { font-family: var(--mono); }
   padding: 26px 30px;
   min-width: 340px;
   max-width: 560px;
+  max-height: calc(100% - 40px);
+  overflow-y: auto;
   text-align: center;
   display: grid;
   gap: 16px;

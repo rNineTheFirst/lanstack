@@ -211,3 +211,84 @@ test('Custom starting garbage puts messy rows on the board', () => {
   for (let y = 0; y < H; y++) if (g.board[y * W] === GARBAGE || g.board[y * W + 1] === GARBAGE) rows++;
   assert.equal(rows, 6);
 });
+
+// ---------- finesse and board width ----------
+import { shortestPath, footprintKey, placements, spawnX } from '../extension/js/engine/finesse.js';
+
+const atTop = (type, rot, x) => footprintKey(SHAPES[type][rot].map(([cx, cy]) => [x + cx, cy]));
+
+test('finesse: fewest inputs for known spots on a 10-wide board', () => {
+  assert.deepEqual(shortestPath('T', 10, atTop('T', 0, spawnX('T', 10))), [], 'staying put is free');
+  assert.deepEqual(shortestPath('T', 10, atTop('T', 0, 0)), ['DL'], 'to the left wall: one held press');
+  assert.equal(shortestPath('T', 10, atTop('T', 0, 1)).length, 2, 'two columns left: two taps');
+  assert.deepEqual(shortestPath('O', 10, atTop('O', 0, 8)), ['DR']);
+  assert.equal(shortestPath('I', 10, atTop('I', 1, -2)).length, 2, 'I upright against the left wall: turn + DAS');
+  assert.deepEqual(shortestPath('T', 10, atTop('T', 2, spawnX('T', 10))), ['180'], 'upside-down T with 180');
+  assert.equal(shortestPath('T', 10, atTop('T', 2, spawnX('T', 10)), false).length, 2, 'two turns without 180');
+});
+
+test('finesse: symmetric pieces have fewer distinct spots', () => {
+  assert.equal(placements('O', 10).length, 9);
+  assert.equal(placements('I', 10).length, 7 + 10);
+  assert.equal(placements('T', 10).length, 8 + 9 + 8 + 9);
+});
+
+// Plays a move list through the engine the way a player would press keys.
+function playPath(g, path) {
+  const tap = (a) => { g.step([{ action: a, down: true }]); g.step([{ action: a, down: false }]); };
+  for (const m of path) {
+    if (m === 'L') tap('left');
+    else if (m === 'R') tap('right');
+    else if (m === 'CW') tap('cw');
+    else if (m === 'CCW') tap('ccw');
+    else if (m === '180') tap('r180');
+    else {
+      const a = m === 'DL' ? 'left' : 'right';
+      g.step([{ action: a, down: true }]);
+      for (let i = 0; i < 30; i++) g.step();
+      g.step([{ action: a, down: false }]);
+    }
+  }
+  return g.step(press('hard'));
+}
+
+test('finesse drill: the shortest way scores, extra presses are a fault', () => {
+  const g = new Game(modeConfig('finesse', { drill: 'targets', pieces: 3 }, { das: 8, arr: 0, sdf: 6 }, 77));
+  for (let i = 0; i < 2; i++) {
+    const path = shortestPath(g.piece.type, g.w, g.target.key);
+    const judged = playPath(g, path).find((e) => e.type === 'finesse');
+    assert.equal(judged.onTarget, true, `piece ${i} lands on its target`);
+    assert.equal(judged.ok, true);
+    assert.ok(g.board.every((v) => v === 0), 'drill board is cleared after each piece');
+  }
+  // Third piece: waste two presses first.
+  const path = shortestPath(g.piece.type, g.w, g.target.key);
+  const judged = playPath(g, ['CW', 'CCW', ...path]).find((e) => e.type === 'finesse');
+  assert.equal(judged.ok, false);
+  assert.equal(judged.inputs, path.length + 2);
+  assert.equal(g.stats.faults, 1);
+  assert.equal(g.result.reason, 'goal', 'drill ends after its piece count');
+  assert.ok(Math.abs(g.accuracy() - 200 / 3) < 0.01);
+});
+
+test('finesse free play skips soft-dropped pieces', () => {
+  const g = new Game(modeConfig('finesse', { drill: 'free' }, undefined, 5));
+  g.step([{ action: 'soft', down: true }]);
+  g.step([{ action: 'soft', down: false }]);
+  const judged = g.step(press('hard')).find((e) => e.type === 'finesse');
+  assert.equal(judged.skipped, true);
+  assert.equal(g.stats.judged, 0);
+});
+
+test('custom board width: pieces spawn inside and lines clear at that width', () => {
+  const narrow = new Game(modeConfig('custom', { width: 4, gravity: 0 }, undefined, 2));
+  assert.equal(narrow.w, 4);
+  assert.equal(narrow.board.length, 4 * H);
+  narrow.piece = { type: 'I', x: 0, y: H - 6, rot: 0 };
+  const clear = narrow.step(press('hard')).find((e) => e.type === 'clear');
+  assert.equal(clear.lines, 1, 'a flat I fills a 4-wide row');
+
+  const wide = new Game(modeConfig('custom', { width: 16 }, undefined, 2));
+  assert.ok(wide.cells().every(([x]) => x >= 0 && x < 16));
+  assert.equal(new Game(modeConfig('custom', { width: 99 }, undefined, 2)).w, 16, 'clamped to 16');
+});

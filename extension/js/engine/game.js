@@ -5,8 +5,16 @@
 import { SHAPES, SIZE, TYPE_ID, GARBAGE, kicks } from './pieces.js';
 import { Rng, bagRandomizer, rerollRandomizer } from './rng.js';
 import { attackFor, scoreFor, classicScoreFor } from './scoring.js';
+import { footprintKey, shortestPath, placements } from './finesse.js';
 
-export const W = 10;
+export const W = 10; // default board width
+export const MIN_WIDTH = 4;
+export const MAX_WIDTH = 16;
+
+export function clampWidth(w) {
+  const n = Math.round(Number(w));
+  return Number.isFinite(n) ? Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, n)) : W;
+}
 export const H = 40;
 export const VISIBLE = 20;
 export const TOP = H - VISIBLE; // first visible row (20)
@@ -33,6 +41,9 @@ export const MODERN_RULES = {
   garbageDelay: 20,
   topoutResets: false,
   fixedHandling: null,
+  finesse: false, // judge every piece's inputs against the fewest possible
+  finesse180: true, // count 180° turns as one input in that judgement
+  drill: false, // finesse target drill: a target per piece, board cleared after each
 };
 
 export const CLASSIC_RULES = {
@@ -65,16 +76,23 @@ export class Game {
    * @param {{lines?: number, frames?: number}} [config.goal]
    * @param {{das: number, arr: number, sdf: number}} [config.handling]
    * @param {number} [config.startGarbage] rows of garbage on the board at the start
+   * @param {number} [config.width] columns, 4-16 (default 10)
    */
   constructor(config) {
     this.config = config;
     this.rules = { ...MODERN_RULES, ...config.rules };
     this.handling = this.rules.fixedHandling || { ...DEFAULT_HANDLING, ...config.handling };
     this.goal = config.goal || {};
+    this.w = clampWidth(config.width ?? W);
 
-    this.board = new Uint8Array(W * H);
+    this.board = new Uint8Array(this.w * H);
     this.pieceRng = new Rng(config.seed);
     this.garbageRng = new Rng((config.seed ^ 0x9e3779b9) >>> 0);
+    this.targetRng = new Rng((config.seed ^ 0x5bd1e995) >>> 0);
+    this.target = null; // finesse drill: { rot, x, cells, key }
+    this.pieceInputs = 0;
+    this.pieceSoft = false;
+    this.lastFinesse = null;
     this.nextType = this.rules.randomizer === 'reroll' ? rerollRandomizer(this.pieceRng) : bagRandomizer(this.pieceRng);
     this.queue = [];
     this.fillQueue();
@@ -104,6 +122,7 @@ export class Game {
       pieces: 0, lines: 0, score: 0, attack: 0, sent: 0, received: 0,
       garbageCleared: 0, singles: 0, doubles: 0, triples: 0, quads: 0,
       spins: 0, allClears: 0, maxCombo: 0, maxB2b: 0, inputs: 0,
+      judged: 0, finesseOk: 0, faults: 0, streak: 0, maxStreak: 0,
     };
     this.level = config.level ? config.level(this) : 1;
     this.over = false;
@@ -121,15 +140,15 @@ export class Game {
   }
 
   get(x, y) {
-    return this.board[y * W + x];
+    return this.board[y * this.w + x];
   }
 
   fits(type, rot, px, py) {
     for (const [x, y] of SHAPES[type][rot]) {
       const bx = px + x;
       const by = py + y;
-      if (bx < 0 || bx >= W || by >= H) return false;
-      if (by >= 0 && this.board[by * W + bx]) return false;
+      if (bx < 0 || bx >= this.w || by >= H) return false;
+      if (by >= 0 && this.board[by * this.w + bx]) return false;
     }
     return true;
   }
@@ -153,7 +172,7 @@ export class Game {
   /** Highest filled row as a count of rows from the bottom (0 = empty board). */
   stackHeight() {
     for (let y = 0; y < H; y++) {
-      for (let x = 0; x < W; x++) if (this.board[y * W + x]) return H - y;
+      for (let x = 0; x < this.w; x++) if (this.board[y * this.w + x]) return H - y;
     }
     return 0;
   }
@@ -203,6 +222,10 @@ export class Game {
     }
     if (down) this.stats.inputs++;
     const dir = action === 'left' ? -1 : action === 'right' ? 1 : 0;
+    if (down && this.piece && this.are === 0) {
+      if (dir || action === 'cw' || action === 'ccw' || (action === 'r180' && !this.rules.classicLock)) this.pieceInputs++;
+      if (action === 'soft') this.pieceSoft = true;
+    }
 
     if (dir) {
       if (down) {
@@ -378,7 +401,10 @@ export class Game {
       this.holdUsed = false;
     }
     const size = SIZE[type];
-    const x = size === 2 ? 4 : 3;
+    const x = Math.floor((this.w - size) / 2);
+    this.pieceInputs = 0;
+    this.pieceSoft = false;
+    if (this.rules.drill) this.target = this.makeTarget(type);
     const y = type === 'I' ? TOP - 3 : TOP - 2;
     this.piece = { type, x, y, rot: 0 };
     this.lockTimer = 0;
@@ -402,7 +428,7 @@ export class Game {
     const filled = ([cx, cy]) => {
       const x = p.x + cx;
       const y = p.y + cy;
-      return x < 0 || x >= W || y >= H || (y >= 0 && this.board[y * W + x] !== 0);
+      return x < 0 || x >= this.w || y >= H || (y >= 0 && this.board[y * this.w + x] !== 0);
     };
     const corners = [[0, 0], [2, 0], [2, 2], [0, 2]];
     const count = corners.filter(filled).length;
@@ -417,9 +443,13 @@ export class Game {
     const spin = this.spinType();
     const cells = this.cells();
     const id = TYPE_ID[p.type];
-    for (const [x, y] of cells) if (y >= 0) this.board[y * W + x] = id;
+    for (const [x, y] of cells) if (y >= 0) this.board[y * this.w + x] = id;
     this.piece = null;
     this.stats.pieces++;
+    if (this.rules.finesse) {
+      this.lastFinesse = this.judgeFinesse(p.type, cells, spin);
+      this.out.push({ type: 'finesse', ...this.lastFinesse });
+    }
 
     if (cells.every(([, y]) => y < TOP)) {
       this.topOut('locked above');
@@ -432,8 +462,8 @@ export class Game {
     for (let y = 0; y < H; y++) {
       let full = true;
       let garbage = false;
-      for (let x = 0; x < W; x++) {
-        const v = this.board[y * W + x];
+      for (let x = 0; x < this.w; x++) {
+        const v = this.board[y * this.w + x];
         if (!v) { full = false; break; }
         if (v === GARBAGE) garbage = true;
       }
@@ -443,8 +473,8 @@ export class Game {
       }
     }
     for (const row of rows) {
-      this.board.copyWithin(W, 0, row * W);
-      this.board.fill(0, 0, W);
+      this.board.copyWithin(this.w, 0, row * this.w);
+      this.board.fill(0, 0, this.w);
     }
     const lines = rows.length;
     const allClear = lines > 0 && this.board.every((v) => v === 0);
@@ -507,7 +537,12 @@ export class Game {
       if (this.level !== prevLevel) this.out.push({ type: 'levelup', level: this.level });
     }
 
-    if (this.goal.lines && s.lines >= this.goal.lines) {
+    if (this.rules.drill) {
+      this.board.fill(0);
+      this.pending = [];
+    }
+
+    if ((this.goal.lines && s.lines >= this.goal.lines) || (this.goal.pieces && s.pieces >= this.goal.pieces)) {
       this.finish('goal');
       return;
     }
@@ -519,6 +554,45 @@ export class Game {
     } else {
       this.spawn();
     }
+  }
+
+  // ---------- finesse ----------
+
+  /** A random spot for the next piece on the empty drill board, resting on the floor. */
+  makeTarget(type) {
+    const options = placements(type, this.w);
+    const pick = options[this.targetRng.int(options.length)];
+    const shape = SHAPES[type][pick.rot];
+    const maxY = Math.max(...shape.map(([, y]) => y));
+    const cells = shape.map(([cx, cy]) => [pick.x + cx, H - 1 - maxY + cy]);
+    return { rot: pick.rot, x: pick.x, cells, key: footprintKey(cells) };
+  }
+
+  /** Compares this piece's presses with the fewest possible. Soft-dropped and spun pieces aren't judged. */
+  judgeFinesse(type, cells, spin) {
+    const inputs = this.pieceInputs;
+    const target = this.rules.drill ? this.target : null;
+    const onTarget = target ? footprintKey(cells) === target.key : true;
+    if (!target && (this.pieceSoft || spin)) return { skipped: true, inputs, onTarget };
+    const best = shortestPath(type, this.w, target ? target.key : footprintKey(cells), this.rules.finesse180);
+    if (!best) return { skipped: true, inputs, onTarget };
+    const ok = onTarget && inputs <= best.length;
+    const s = this.stats;
+    s.judged++;
+    if (ok) {
+      s.finesseOk++;
+      s.streak++;
+      s.maxStreak = Math.max(s.maxStreak, s.streak);
+    } else {
+      s.faults++;
+      s.streak = 0;
+    }
+    return { skipped: false, ok, onTarget, inputs, best: best.length, path: best, pieceType: type };
+  }
+
+  accuracy() {
+    const s = this.stats;
+    return s.judged ? (s.finesseOk / s.judged) * 100 : 100;
   }
 
   // ---------- garbage ----------
@@ -536,7 +610,7 @@ export class Game {
     while (cap > 0 && this.pending.length && this.pending[0].readyAt <= this.frame) {
       const g = this.pending[0];
       const n = Math.min(cap, g.lines);
-      if (g.hole === undefined) g.hole = this.garbageRng.int(W);
+      if (g.hole === undefined) g.hole = this.garbageRng.int(this.w);
       this.addGarbageRows(n, g.hole);
       g.lines -= n;
       cap -= n;
@@ -547,15 +621,15 @@ export class Game {
   }
 
   addGarbageRows(n, hole) {
-    for (let i = 0; i < n * W; i++) {
+    for (let i = 0; i < n * this.w; i++) {
       if (this.board[i]) {
         this.topOut('pushed out');
         return;
       }
     }
-    this.board.copyWithin(0, n * W);
+    this.board.copyWithin(0, n * this.w);
     for (let y = H - n; y < H; y++) {
-      for (let x = 0; x < W; x++) this.board[y * W + x] = x === hole ? 0 : GARBAGE;
+      for (let x = 0; x < this.w; x++) this.board[y * this.w + x] = x === hole ? 0 : GARBAGE;
     }
   }
 
@@ -563,7 +637,7 @@ export class Game {
   addCheese(rows) {
     let hole = -1;
     for (let i = 0; i < rows; i++) {
-      let next = this.garbageRng.int(W - 1);
+      let next = this.garbageRng.int(this.w - 1);
       if (next >= hole && hole >= 0) next++;
       hole = next;
       this.addGarbageRows(1, hole);

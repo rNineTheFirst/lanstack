@@ -55,12 +55,12 @@ export function homeScreen(app, root) {
     h('p.tagline', 'Block stacking for everyone on your network. No internet needed.'),
     h('div.name-field', h('label', { htmlFor: 'name' }, 'Name'), Object.assign(nameInput, { id: 'name' })),
     h('nav.menu',
-      item('1', 'Solo', 'Classic, Sprint, Blitz, Marathon, Zen, Custom', 'var(--mint)', () => app.go('solo')),
+      item('1', 'Solo', 'Classic, Sprint, Blitz, Marathon, Zen, Finesse, Custom', 'var(--mint)', () => app.go('solo')),
       item('2', 'LAN Versus', 'Join or open a lobby on this network', 'var(--amber)', () => app.go('lan')),
       item('3', 'Settings', 'Handling, controls, sound, visuals', 'var(--sky)', () => app.go('settings')),
       item('4', 'Records', 'Personal bests and replays', '#8b7bff', () => app.go('records'))),
     h('div.footer',
-      'LanStack v0.1 · plays offline · open source (MIT)', h('br'),
+      'LanStack v0.2 · plays offline · open source (MIT)', h('br'),
       'An independent fan game inspired by TETR.IO. Not affiliated with TETR.IO or The Tetris Company.'))));
 
   if (!app.settings.name) setTimeout(() => nameInput.focus(), 50);

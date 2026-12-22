@@ -12,7 +12,7 @@ import { settingsScreen } from './screens/settings.js';
 import { recordsScreen } from './screens/records.js';
 import { playScreen } from './screens/play.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 
 const screens = {
   home: homeScreen,

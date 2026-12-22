@@ -243,3 +243,29 @@ test('ping gets a pong with the same payload; fragmented text is reassembled', a
   assert.deepEqual(JSON.parse(got.find((f) => f.op === 0x1).body), { t: 'pong', at: 5 });
   s.destroy();
 });
+
+test('board width is a lobby setting (4-16) and boards of that width are relayed whole', async () => {
+  const a = await new Client('Wide').hello();
+  const b = await new Client('Mate').hello();
+  a.send({ t: 'create', name: 'Wide one' });
+  const { room } = await a.next('room');
+  assert.equal(room.settings.width, 10);
+  a.send({ t: 'settings', settings: { width: 30 } });
+  a.send({ t: 'settings', settings: { width: 14 } });
+  const set = await a.next('room', (m) => m.room.settings.width !== 10);
+  assert.equal(set.room.settings.width, 14, 'out-of-range width ignored, 14 kept');
+
+  b.send({ t: 'join', roomId: room.id });
+  await b.next('room', (m) => m.room.players.length === 2);
+  b.send({ t: 'ready', ready: true });
+  await a.next('room', (m) => m.room.players.some((p) => p.ready));
+  a.send({ t: 'start' });
+  const start = await b.next('start');
+  assert.equal(start.settings.width, 14);
+  await a.next('room', (m) => m.room.state === 'playing');
+  a.send({ t: 'board', cells: '1'.repeat(22 * 14 + 50), stats: {} });
+  const seen = await b.next('board');
+  assert.equal(seen.cells.length, 22 * 14, 'trimmed to 22 rows of 14');
+  a.close();
+  b.close();
+});
